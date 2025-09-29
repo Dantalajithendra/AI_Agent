@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini AI Agent Builder</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for aesthetic appeal */
+        :root {
+            --primary-color: #3b82f6; /* Blue 500 */
+            --background-color: #f8fafc; /* Slate 50 */
+            --card-color: #ffffff;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--background-color);
+        }
+        .agent-card {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        textarea, input[type="text"] {
+            border: 1px solid #e2e8f0;
+            transition: border-color 0.2s;
+        }
+        textarea:focus, input[type="text"]:focus {
+            border-color: var(--primary-color);
+            ring: 2px;
+            ring-opacity: 50;
+        }
+        .btn-primary {
+            background-color: var(--primary-color);
+            transition: background-color 0.2s, transform 0.1s;
+        }
+        .btn-primary:hover {
+            background-color: #2563eb; /* Blue 600 */
+            transform: translateY(-1px);
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid var(--primary-color);
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* Mobile optimization */
+        .container {
+            padding: 1rem;
+        }
+        @media (min-width: 640px) {
+            .container {
+                padding: 2rem;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-start justify-center p-4">
+
+    <div class="container max-w-4xl w-full">
+        <h1 class="text-3xl font-extrabold text-gray-900 mb-6 text-center">
+            Custom AI Agent Studio
+        </h1>
+
+        <!-- Agent Configuration Card -->
+        <div class="agent-card bg-white p-6 rounded-xl shadow-lg mb-8">
+            <h2 class="text-2xl font-semibold text-gray-800 mb-4 border-b pb-2">1. Define Your Agent</h2>
+
+            <div class="mb-4">
+                <label for="systemPrompt" class="block text-sm font-medium text-gray-700 mb-2">System Instruction (The Agent's Persona & Rules):</label>
+                <textarea id="systemPrompt" rows="4" class="w-full p-3 rounded-lg focus:outline-none resize-none" placeholder="Example: Act as a world-class financial analyst. Always provide a concise, single-paragraph summary of the key findings and cite your sources."></textarea>
+            </div>
+
+            <div class="flex items-center space-x-3 bg-blue-50 p-3 rounded-lg">
+                <input type="checkbox" id="useGrounding" checked class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
+                <label for="useGrounding" class="text-sm font-medium text-gray-700">Enable Google Search Grounding (Recommended for factual answers)</label>
+            </div>
+        </div>
+
+        <!-- Query and Output Card -->
+        <div class="agent-card bg-white p-6 rounded-xl shadow-lg">
+            <h2 class="text-2xl font-semibold text-gray-800 mb-4 border-b pb-2">2. Interact with the Agent</h2>
+
+            <div class="mb-4">
+                <label for="userQuery" class="block text-sm font-medium text-gray-700 mb-2">User Query:</label>
+                <input type="text" id="userQuery" class="w-full p-3 rounded-lg focus:outline-none" placeholder="Example: What are the latest quarterly earnings results for Google?" />
+            </div>
+
+            <button onclick="runAgent()" id="runButton" class="btn-primary w-full py-3 px-4 rounded-lg text-white font-bold flex items-center justify-center space-x-2">
+                <span id="buttonText">Run Agent</span>
+                <div id="loader" class="loader hidden"></div>
+            </button>
+
+            <!-- Agent Response Area -->
+            <div class="mt-8">
+                <h3 class="text-xl font-semibold text-gray-800 mb-3">Agent Response:</h3>
+                <div id="responseOutput" class="min-h-[100px] p-4 bg-gray-50 border border-gray-200 rounded-lg whitespace-pre-wrap">
+                    Type a query above to receive a grounded response from your custom agent.
+                </div>
+            </div>
+
+            <!-- Grounding Sources Area -->
+            <div class="mt-6">
+                <h3 class="text-xl font-semibold text-gray-800 mb-3">Sources:</h3>
+                <div id="sourcesOutput" class="min-h-[50px] p-4 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-gray-700">
+                    No search sources used.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        // Global variables provided by the Canvas environment
+        const apiKey = "AIzaSyBj7mWaT1D8QhlBDP2i3_I2X5UsL0ksUCI"; // API key is handled by the environment
+        const modelName = 'gemini-2.5-flash-preview-05-20';
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+
+        // Utility for exponential backoff retry logic
+        async function fetchWithRetry(url, options, maxRetries = 5) {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.status === 429 && i < maxRetries - 1) {
+                        const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                        console.warn(`Rate limit hit (429). Retrying in ${delay / 1000}s...`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue;
+                    }
+                    if (!response.ok) {
+                        let errorMessage = `HTTP error! status: ${response.status}.`;
+                        
+                        // Try to parse the error body for a message, but catch potential "Unexpected end of input" if the body is empty.
+                        try {
+                            const errorBody = await response.clone().json(); // Use clone() to allow reading the body again later
+                            errorMessage += ` API Message: ${errorBody.error?.message || 'Unknown error'}`;
+                        } catch (e) {
+                            errorMessage += ' The error response body was not readable or empty (likely the cause of "Unexpected end of input").';
+                        }
+
+                        if (response.status === 401) {
+                             // Specific message for 401 Authentication Error
+                             errorMessage = `401 Unauthorized Error: The API request was not properly authenticated. Since the 'apiKey' is intentionally left empty to be handled by the execution environment, this suggests a failure in the environment's authentication setup. Please try refreshing the page. (Details: ${response.status})`;
+                        }
+
+                        throw new Error(errorMessage);
+                    }
+                    return response;
+                } catch (error) {
+                    if (i === maxRetries - 1) {
+                        console.error("Max retries reached. Failed to fetch:", error);
+                        throw error;
+                    }
+                }
+            }
+        }
+
+        /**
+         * Runs the AI agent by calling the Gemini API with system instructions and optional grounding.
+         */
+        window.runAgent = async function() {
+            const systemPrompt = document.getElementById('systemPrompt').value.trim();
+            const userQuery = document.getElementById('userQuery').value.trim();
+            const useGrounding = document.getElementById('useGrounding').checked;
+            const responseOutput = document.getElementById('responseOutput');
+            const sourcesOutput = document.getElementById('sourcesOutput');
+            const runButton = document.getElementById('runButton');
+            const buttonText = document.getElementById('buttonText');
+            const loader = document.getElementById('loader');
+
+            if (!userQuery) {
+                responseOutput.textContent = "Please enter a query for the agent.";
+                sourcesOutput.innerHTML = "No search sources used.";
+                return;
+            }
+
+            // UI state management
+            runButton.disabled = true;
+            buttonText.textContent = 'Thinking...';
+            loader.classList.remove('hidden');
+            responseOutput.textContent = 'Generating response...';
+            sourcesOutput.innerHTML = 'Searching the web...';
+
+            // Construct API payload
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
+                // Enable Google Search grounding if the checkbox is checked
+                tools: useGrounding ? [{ google_search: {} }] : undefined,
+            };
+
+            const options = {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            };
+
+            try {
+                const response = await fetchWithRetry(apiUrl, options);
+                const result = await response.json();
+                
+                const candidate = result.candidates?.[0];
+
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    const generatedText = candidate.content.parts[0].text;
+                    let sourcesHtml = 'No search sources used.';
+                    
+                    // Process grounding sources if available
+                    const groundingMetadata = candidate.groundingMetadata;
+                    
+                    if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                        const sources = groundingMetadata.groundingAttributions
+                            .map(attribution => ({
+                                uri: attribution.web?.uri,
+                                title: attribution.web?.title,
+                            }))
+                            .filter(source => source.uri && source.title);
+
+                        if (sources.length > 0) {
+                            sourcesHtml = sources.map((source, index) => 
+                                `<a href="${source.uri}" target="_blank" class="text-blue-600 hover:text-blue-800 underline">${index + 1}. ${source.title}</a>`
+                            ).join('<br>');
+                        }
+                    }
+
+                    responseOutput.textContent = generatedText;
+                    sourcesOutput.innerHTML = sourcesHtml;
+                    
+                } else {
+                    // This block catches cases where HTTP status was OK (200) but model failed to generate text (e.g., safety filter)
+                    const errorMessage = result.error?.message || "Model candidate missing. The response did not contain generated text. This often happens if the input violates a safety policy.";
+                    responseOutput.textContent = `Model Response Error (200 OK): ${errorMessage}`;
+                    sourcesOutput.innerHTML = 'Error fetching sources.';
+                }
+
+            } catch (error) {
+                console.error('Agent execution failed:', error);
+                // This block catches network errors or custom errors thrown by fetchWithRetry
+                responseOutput.textContent = `A severe error occurred: ${error.message}`;
+                sourcesOutput.innerHTML = 'Request failed.';
+            } finally {
+                // Reset UI state
+                runButton.disabled = false;
+                buttonText.textContent = 'Run Agent';
+                loader.classList.add('hidden');
+            }
+        }
+
+        // Set a default, helpful system prompt
+        document.getElementById('systemPrompt').value = "You are a friendly, concise, and highly effective research assistant. Your primary goal is to provide accurate, grounded answers to user questions, summarized in simple bullet points. If you use search, always refer to your sources.";
+        document.getElementById('userQuery').value = "What is the capital of Canada and what is the current weather there?";
+    </script>
+</body>
+</html>

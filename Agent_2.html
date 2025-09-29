@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stateful AI Agent Chat</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for aesthetic appeal */
+        :root {
+            --primary-color: #3b82f6; /* Blue 500 */
+            --background-color: #f8fafc; /* Slate 50 */
+            --agent-bg: #e0f2fe; /* Light Blue 100 */
+            --user-bg: #fff;
+            --card-color: #ffffff;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--background-color);
+        }
+        .agent-card {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        textarea, input[type="text"] {
+            border: 1px solid #e2e8f0;
+            transition: border-color 0.2s;
+        }
+        textarea:focus, input[type="text"]:focus {
+            border-color: var(--primary-color);
+            ring: 2px;
+            ring-opacity: 50;
+        }
+        .btn-primary {
+            background-color: var(--primary-color);
+            transition: background-color 0.2s, transform 0.1s;
+        }
+        .btn-primary:hover {
+            background-color: #2563eb; /* Blue 600 */
+            transform: translateY(-1px);
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid var(--primary-color);
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* Chat bubble styles */
+        .chat-container {
+            max-height: 500px;
+            overflow-y: auto;
+            border: 1px solid #e2e8f0;
+        }
+        .user-message {
+            background-color: var(--user-bg);
+            border: 1px solid #cbd5e1;
+            align-self: flex-end;
+        }
+        .agent-message {
+            background-color: var(--agent-bg);
+            align-self: flex-start;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-start justify-center p-4">
+
+    <div class="container max-w-4xl w-full">
+        <h1 class="text-3xl font-extrabold text-gray-900 mb-6 text-center">
+            Stateful AI Agent Chatbot
+        </h1>
+
+        <!-- Agent Configuration Card -->
+        <div class="agent-card bg-white p-6 rounded-xl shadow-lg mb-8">
+            <h2 class="text-2xl font-semibold text-gray-800 mb-4 border-b pb-2">1. Configure Agent Persona & Tools</h2>
+
+            <div class="mb-4">
+                <label for="systemPrompt" class="block text-sm font-medium text-gray-700 mb-2">System Instruction (The Agent's Persona & Rules):</label>
+                <textarea id="systemPrompt" rows="3" class="w-full p-3 rounded-lg focus:outline-none resize-none" placeholder="Example: You are a friendly, witty, and extremely knowledgeable travel guide. Keep your responses concise and engaging."></textarea>
+            </div>
+
+            <div class="flex flex-col sm:flex-row justify-between items-center space-y-3 sm:space-y-0 sm:space-x-4">
+                <div class="flex items-center space-x-3 bg-blue-50 p-3 rounded-lg w-full sm:w-auto">
+                    <input type="checkbox" id="useGrounding" checked class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
+                    <label for="useGrounding" class="text-sm font-medium text-gray-700">Enable Google Search (For real-time facts)</label>
+                </div>
+                <button onclick="resetChat()" id="resetButton" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg transition duration-150">
+                    Reset Chat & Memory
+                </button>
+            </div>
+        </div>
+
+        <!-- Chat Interface Card -->
+        <div class="agent-card bg-white p-6 rounded-xl shadow-lg">
+            <h2 class="text-2xl font-semibold text-gray-800 mb-4 border-b pb-2">2. Chat Conversation</h2>
+
+            <!-- Chat History Area -->
+            <div id="chatHistory" class="chat-container bg-gray-50 p-4 rounded-lg flex flex-col space-y-4 mb-4">
+                <!-- Messages will be injected here -->
+            </div>
+
+            <!-- User Input -->
+            <div class="flex space-x-3">
+                <input type="text" id="userQuery" class="flex-grow p-3 rounded-lg focus:outline-none" placeholder="Ask your agent a question..." onkeydown="if(event.key === 'Enter') runAgent()">
+                <button onclick="runAgent()" id="runButton" class="btn-primary py-3 px-4 rounded-lg text-white font-bold flex items-center justify-center space-x-2 w-28">
+                    <span id="buttonText">Send</span>
+                    <div id="loader" class="loader hidden"></div>
+                </button>
+            </div>
+            
+            <!-- Grounding Sources Area -->
+            <div class="mt-6">
+                <h3 class="text-lg font-semibold text-gray-800 mb-2">Latest Sources:</h3>
+                <div id="sourcesOutput" class="min-h-[30px] p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-xs text-gray-700">
+                    No search sources used yet.
+                </div>
+            </div>
+            
+            <!-- Error Log -->
+            <div class="mt-4 hidden" id="errorLogContainer">
+                 <h3 class="text-lg font-semibold text-red-700 mb-2">Error Log:</h3>
+                 <pre id="errorLog" class="p-3 bg-red-100 border border-red-300 rounded-lg text-xs text-red-800 whitespace-pre-wrap"></pre>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        // --- API Configuration ---
+        const apiKey = "AIzaSyBj7mWaT1D8QhlBDP2i3_I2X5UsL0ksUCI"; // API key is handled by the environment
+        const modelName = 'gemini-2.5-flash-preview-05-20';
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+
+        // --- Chat State Management ---
+        /** * The chat history array stores objects following the Gemini content format:
+         * { role: 'user' | 'model', parts: [{ text: '...' }] }
+         */
+        let chatHistory = []; 
+        let isProcessing = false;
+
+        // --- Utility Functions ---
+
+        /**
+         * Retries API calls with exponential backoff for rate limiting and handles errors defensively.
+         */
+        async function fetchWithRetry(url, options, maxRetries = 5) {
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    
+                    if (response.status === 429 && i < maxRetries - 1) {
+                        const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                        console.warn(`Rate limit hit (429). Retrying in ${delay / 1000}s...`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue;
+                    }
+                    
+                    if (!response.ok) {
+                        let errorMessage = `HTTP error! status: ${response.status}.`;
+                        
+                        try {
+                            const errorBody = await response.clone().json();
+                            errorMessage += ` API Message: ${errorBody.error?.message || 'Unknown error'}`;
+                        } catch (e) {
+                            errorMessage += ' The error response body was not readable or empty.';
+                        }
+
+                        if (response.status === 401) {
+                             errorMessage = `401 Unauthorized Error: The API request was not properly authenticated. Please refresh the page. (Details: ${response.status})`;
+                        }
+
+                        throw new Error(errorMessage);
+                    }
+                    return response;
+                } catch (error) {
+                    if (i === maxRetries - 1) {
+                        console.error("Max retries reached. Failed to fetch:", error);
+                        throw error;
+                    }
+                }
+            }
+        }
+
+        /**
+         * Renders a single message bubble in the chat history area.
+         */
+        function renderMessage(role, text, sources) {
+            const chatHistoryElement = document.getElementById('chatHistory');
+            const messageDiv = document.createElement('div');
+            
+            // Apply different styles based on the role
+            const roleClass = role === 'user' ? 'user-message self-end' : 'agent-message self-start';
+            const roleName = role === 'user' ? 'You' : 'Agent';
+            
+            messageDiv.className = `p-4 rounded-xl max-w-[80%] ${roleClass} shadow-md`;
+            
+            let content = `<p class="font-bold mb-1">${roleName}</p>`;
+            content += `<div class="whitespace-pre-wrap">${text}</div>`;
+
+            if (sources && sources.length > 0) {
+                const sourceLinks = sources.map((source, index) => 
+                    `<a href="${source.uri}" target="_blank" class="text-blue-600 hover:text-blue-800 underline block text-xs mt-1">
+                        [Source ${index + 1}] ${source.title}
+                    </a>`
+                ).join('');
+                content += `<div class="mt-2 pt-2 border-t border-gray-300">${sourceLinks}</div>`;
+            }
+
+            messageDiv.innerHTML = content;
+            chatHistoryElement.appendChild(messageDiv);
+            
+            // Scroll to the bottom of the chat history
+            chatHistoryElement.scrollTop = chatHistoryElement.scrollHeight;
+        }
+
+        /**
+         * Main function to run the agent.
+         */
+        window.runAgent = async function() {
+            if (isProcessing) return; // Prevent multiple clicks
+
+            const userQueryInput = document.getElementById('userQuery');
+            const userQuery = userQueryInput.value.trim();
+            const systemPrompt = document.getElementById('systemPrompt').value.trim();
+            const useGrounding = document.getElementById('useGrounding').checked;
+            
+            if (!userQuery) return;
+
+            // UI state management START
+            isProcessing = true;
+            userQueryInput.value = '';
+            document.getElementById('runButton').disabled = true;
+            document.getElementById('buttonText').textContent = 'Loading...';
+            document.getElementById('loader').classList.remove('hidden');
+            document.getElementById('sourcesOutput').innerHTML = 'Searching the web...';
+            document.getElementById('errorLogContainer').classList.add('hidden');
+
+            // 1. Add User Message to History and Render
+            const userMessage = { role: "user", parts: [{ text: userQuery }] };
+            chatHistory.push(userMessage);
+            renderMessage('user', userQuery);
+
+            // 2. Construct API Payload
+            const contents = [...chatHistory]; // Send entire history
+            
+            const payload = {
+                contents: contents,
+                systemInstruction: systemPrompt ? { parts: [{ text: systemPrompt }] } : undefined,
+                tools: useGrounding ? [{ google_search: {} }] : undefined,
+            };
+
+            const options = {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            };
+            
+            let generatedText = "An error occurred during generation.";
+            let sources = [];
+            let hadError = false;
+
+            try {
+                const response = await fetchWithRetry(apiUrl, options);
+                const result = await response.json();
+                
+                const candidate = result.candidates?.[0];
+
+                if (candidate && candidate.content?.parts?.[0]?.text) {
+                    generatedText = candidate.content.parts[0].text;
+                    
+                    // 3. Process Grounding Sources
+                    const groundingMetadata = candidate.groundingMetadata;
+                    
+                    if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                        sources = groundingMetadata.groundingAttributions
+                            .map(attribution => ({
+                                uri: attribution.web?.uri,
+                                title: attribution.web?.title,
+                            }))
+                            .filter(source => source.uri && source.title);
+                    }
+                    
+                    // 4. Add Agent Response to History
+                    const modelMessage = { role: "model", parts: [{ text: generatedText }] };
+                    chatHistory.push(modelMessage);
+                    
+                } else {
+                    // Safety or No Content Error
+                    const errorMessage = result.error?.message || "Model candidate missing. Input may have violated a safety policy.";
+                    generatedText = `Agent failed to respond: ${errorMessage}`;
+                    console.error('Model Response Error:', errorMessage, result);
+                    document.getElementById('errorLog').textContent = `Model Response Error (200 OK): ${errorMessage}`;
+                    document.getElementById('errorLogContainer').classList.remove('hidden');
+                    hadError = true;
+                }
+
+            } catch (error) {
+                // Network or HTTP Error
+                generatedText = `A severe configuration error occurred. Please check the Error Log below.`;
+                console.error('Agent execution failed:', error);
+                document.getElementById('errorLog').textContent = error.message;
+                document.getElementById('errorLogContainer').classList.remove('hidden');
+                hadError = true;
+            } finally {
+                // 5. Render Agent Response and Sources
+                if (!hadError) {
+                    renderMessage('model', generatedText, sources);
+                } else {
+                    // If an error occurred, render the error text as a final agent message
+                    renderMessage('model', generatedText);
+                }
+                
+                if (sources.length > 0) {
+                    document.getElementById('sourcesOutput').innerHTML = sources.map((source, index) => 
+                        `<a href="${source.uri}" target="_blank" class="text-blue-600 hover:text-blue-800 underline text-xs">${index + 1}. ${source.title}</a>`
+                    ).join('<br>');
+                } else {
+                    document.getElementById('sourcesOutput').innerHTML = 'No search sources used for the last query.';
+                }
+                
+                // UI state management END
+                isProcessing = false;
+                document.getElementById('runButton').disabled = false;
+                document.getElementById('buttonText').textContent = 'Send';
+                document.getElementById('loader').classList.add('hidden');
+                userQueryInput.focus();
+            }
+        }
+
+        /**
+         * Clears the chat history and the displayed messages.
+         */
+        window.resetChat = function() {
+            chatHistory = [];
+            document.getElementById('chatHistory').innerHTML = '';
+            document.getElementById('sourcesOutput').innerHTML = 'No search sources used yet.';
+            document.getElementById('errorLogContainer').classList.add('hidden');
+            renderWelcomeMessage();
+        }
+
+        /**
+         * Renders the initial welcome message.
+         */
+        function renderWelcomeMessage() {
+            const initialPrompt = document.getElementById('systemPrompt').value;
+            const initialText = `Hello! I'm your custom AI Agent. My current persona is:\n\n"${initialPrompt}"\n\nAsk me anything, and I'll remember our conversation!`;
+            renderMessage('model', initialText);
+        }
+
+        // --- Initialization ---
+        document.addEventListener('DOMContentLoaded', () => {
+            // Set a default, expert-level system prompt
+            document.getElementById('systemPrompt').value = "You are a friendly, witty, and extremely knowledgeable travel guide. Your primary goal is to help plan the user's next vacation. Remember all past preferences and only use real-time Google Search when necessary for current facts (like weather or recent events).";
+            
+            renderWelcomeMessage();
+        });
+        
+        // Listen for changes to the system prompt to update the welcome message
+        document.getElementById('systemPrompt').addEventListener('change', renderWelcomeMessage);
+    </script>
+</body>
+</html>
